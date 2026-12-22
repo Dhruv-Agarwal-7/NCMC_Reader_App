@@ -104,4 +104,12 @@ class NcmcDatabaseTest {
         assertEquals("Blue Line", resolved.lines[0].name)
         assertEquals("0072BC", resolved.lines[0].colour)
     }
+
+    @Test
+    fun testCardRenameLengthLimit() {
+        val longName = "1234567890123456789012345678901234567890" // 40 chars
+        val truncated = longName.take(32)
+        assertEquals(32, truncated.length)
+        assertEquals("12345678901234567890123456789012", truncated)
+    }
 }

@@ -1,8 +1,10 @@
 package com.w0qs1.ncmcreader.ui
 
 import android.content.ClipData
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -28,8 +30,11 @@ fun CardDetailsScreen(
     val isMaskTimeEnabled by viewModel.isMaskTimeEnabled.collectAsState()
     val isMaskDateEnabled by viewModel.isMaskDateEnabled.collectAsState()
     val isMaskMetadataEnabled by viewModel.isMaskMetadataEnabled.collectAsState()
+    val tutorialStep by viewModel.tutorialStep.collectAsState()
     var showKebabMenu by remember { mutableStateOf(false) }
     var showRawLogsDialog by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
+    var newCardTitle by remember { mutableStateOf("") }
     val clipboard = LocalClipboard.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -47,7 +52,13 @@ fun CardDetailsScreen(
                     }
                 },
                 actions = {
-                    Box {
+                    Box(
+                        modifier = if (tutorialStep == 6) {
+                            Modifier.border(2.dp, MaterialTheme.colorScheme.error, RoundedCornerShape(8.dp))
+                        } else {
+                            Modifier
+                        }
+                    ) {
                         IconButton(onClick = { showKebabMenu = true }) {
                             Text(
                                 text = "⋮",
@@ -59,6 +70,14 @@ fun CardDetailsScreen(
                             expanded = showKebabMenu,
                             onDismissRequest = { showKebabMenu = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text("Rename Card") },
+                                onClick = {
+                                    showKebabMenu = false
+                                    newCardTitle = selectedCard?.cardTitle ?: ""
+                                    showRenameDialog = true
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text("Settings") },
                                 onClick = {
@@ -140,6 +159,55 @@ fun CardDetailsScreen(
                     Button(onClick = { showRawLogsDialog = false }) {
                         Text("Close")
                     }
+                }
+            }
+        )
+    }
+
+    if (showRenameDialog) {
+        AlertDialog(
+            onDismissRequest = { showRenameDialog = false },
+            title = { Text("Rename Card") },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newCardTitle,
+                        onValueChange = {
+                            if (it.length <= 32) {
+                                newCardTitle = it
+                            } else {
+                                newCardTitle = it.take(32)
+                            }
+                        },
+                        label = { Text("Card Name") },
+                        singleLine = true,
+                        maxLines = 1,
+                        modifier = Modifier.fillMaxWidth(),
+                        supportingText = {
+                            Text("${newCardTitle.length}/32")
+                        }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRenameDialog = false
+                        selectedCard?.let { card ->
+                            val finalTitle = if (newCardTitle.isBlank()) "RuPay NCMC Card" else newCardTitle.trim()
+                            viewModel.updateCardTitle(card.pan, finalTitle.take(32))
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRenameDialog = false }) {
+                    Text("Cancel")
                 }
             }
         )

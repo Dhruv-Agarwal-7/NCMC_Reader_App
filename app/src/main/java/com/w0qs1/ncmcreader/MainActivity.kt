@@ -215,7 +215,8 @@ fun AppNavigation(viewModel: MainViewModel) {
                         3 -> "Tutorial: Expiry & Validity"
                         4 -> "Tutorial: Transit History"
                         5 -> "Tutorial: Test Reporting"
-                        6 -> "Tutorial Finished"
+                        6 -> "Tutorial: Options"
+                        7 -> "Tutorial Finished"
                         else -> "Tutorial"
                     }
                     val description = when (tutorialStep) {
@@ -224,7 +225,8 @@ fun AppNavigation(viewModel: MainViewModel) {
                         3 -> "Highlighted: This section shows your card's expiry date and effective date."
                         4 -> "Highlighted: This shows your transit trip entries, stations, fare deductions, and route lines."
                         5 -> "Long-press on the trip entry above to test the report action."
-                        6 -> "You successfully tested the report action! Tap Complete to finish the tutorial."
+                        6 -> "Highlighted: Tap the menu (⋮) above to access card options:\n• Rename Card: Rename your card\n• Settings: Configure data masking\n• View Raw Card Logs: Inspect raw SFI records"
+                        7 -> "You successfully completed the tutorial! Tap Complete to finish."
                         else -> ""
                     }
 
@@ -250,11 +252,11 @@ fun AppNavigation(viewModel: MainViewModel) {
                         TextButton(onClick = { viewModel.finishTutorial() }) {
                             Text("Skip Tutorial", color = MaterialTheme.colorScheme.error)
                         }
-                        if (tutorialStep in 2..4) {
+                        if (tutorialStep in 2..6) {
                             Button(onClick = { viewModel.advanceTutorialStep() }) {
                                 Text("Next")
                             }
-                        } else if (tutorialStep == 6) {
+                        } else if (tutorialStep == 7) {
                             Button(onClick = { viewModel.finishTutorial() }) {
                                 Text("Complete Tutorial")
                             }

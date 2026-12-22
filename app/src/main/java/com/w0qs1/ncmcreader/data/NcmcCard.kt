@@ -15,6 +15,7 @@ data class TicketHistoryItem(
     val acquirerId: Int = 0,
     val operatorId: Int = 0,
     val terminalId: Int = 0,
+    val isSorted: Boolean = false,
 )
 
 /**

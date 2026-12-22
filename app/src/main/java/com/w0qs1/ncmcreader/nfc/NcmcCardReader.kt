@@ -522,8 +522,23 @@ class NcmcCardReader(
 
         // ALWAYS follow the card's order of transactions. Do not modify the transaction history order.
         for (rec in logRecordDecodedList) {
+            // Auto-detect if historyRecords are stored oldest-first (ascending minutes) or newest-first (descending minutes)
+            val validHist = rec.historyRecords.filter { it.minutes > 0 || it.seqNum > 0 || it.terminalId > 0 }
+            val recordsToProcess = if (validHist.size >= 2) {
+                val firstMin = validHist.first().minutes
+                val lastMin = validHist.last().minutes
+                // If oldest-first (ascending minutes: first < last), reverse to newest-first
+                if (firstMin > 0 && lastMin > 0 && firstMin < lastMin) {
+                    validHist.reversed()
+                } else {
+                    validHist
+                }
+            } else {
+                validHist
+            }
+
             // 1. Read history entries first
-            for (h in rec.historyRecords) {
+            for (h in recordsToProcess) {
                 if (h.minutes == 0 && h.seqNum == 0 && h.terminalId == 0) continue
 
                 val amt = h.amount.roundTo2Decimals()
@@ -584,8 +599,7 @@ class NcmcCardReader(
             }
         }
 
-        val result = mutableListOf<TicketHistoryItem>()
-        for (item in accumulatedItems) {
+        val mappedItems = accumulatedItems.mapIndexed { index, item ->
             val opTz = operatorDatabaseHelper?.getOperatorTimezone(item.acquirerId, item.operatorId) ?: "IST"
             val adjustedMinutes = if (opTz.uppercase(Locale.US) == "UTC") item.minutes + 330 else item.minutes
             val timestampStr = formatMinutesElapsedToLocalTime(effectiveDateMillis, adjustedMinutes)
@@ -603,22 +617,34 @@ class NcmcCardReader(
                 operatorId = item.operatorId,
                 terminalId = item.terminalId
             )
+            Triple(historyItem, adjustedMinutes, index)
+        }
 
-            // Deduplication: same timestamp, same terminal id (48bits: acquirerId + operatorId + terminalId), same type (entry/exit/ticket)
-            val isDuplicate = result.any { existing ->
-                existing.timestamp == historyItem.timestamp &&
-                existing.acquirerId == historyItem.acquirerId &&
-                existing.operatorId == historyItem.operatorId &&
-                existing.terminalId == historyItem.terminalId &&
-                existing.ticketType.equals(historyItem.ticketType, ignoreCase = true)
+        // Deduplication: same timestamp, same terminal id, same type
+        val uniqueItems = mutableListOf<Triple<TicketHistoryItem, Int, Int>>()
+        for (triple in mappedItems) {
+            val historyItem = triple.first
+            val isDuplicate = uniqueItems.any { existing ->
+                existing.first.timestamp == historyItem.timestamp &&
+                existing.first.acquirerId == historyItem.acquirerId &&
+                existing.first.operatorId == historyItem.operatorId &&
+                existing.first.terminalId == historyItem.terminalId &&
+                existing.first.ticketType.equals(historyItem.ticketType, ignoreCase = true)
             }
-
             if (!isDuplicate) {
-                result.add(historyItem)
+                uniqueItems.add(triple)
             }
         }
 
-        return result
+        // Sort descending by timestamp (latest on top), with collision handling:
+        // 1. Timestamp descending (adjustedMinutes descending)
+        // 2. For same timestamp (collision): maintain card's original relative order (originalIndex ascending)
+        val sortedItems = uniqueItems.sortedWith(
+            compareByDescending<Triple<TicketHistoryItem, Int, Int>> { it.second }
+                .thenBy { it.third }
+        )
+
+        return sortedItems.map { it.first }
     }
 
     private data class RawMergedItem(

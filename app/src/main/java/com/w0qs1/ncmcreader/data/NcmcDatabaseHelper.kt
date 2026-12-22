@@ -73,6 +73,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
                 $COLUMN_HISTORY_ACQUIRER_ID INTEGER DEFAULT 0,
                 $COLUMN_HISTORY_OPERATOR_ID INTEGER DEFAULT 0,
                 $COLUMN_HISTORY_TERMINAL_ID INTEGER DEFAULT 0,
+                is_sorted INTEGER DEFAULT 0,
                 FOREIGN KEY($COLUMN_HISTORY_CARD_PAN) REFERENCES $TABLE_CARDS($COLUMN_PAN) ON DELETE CASCADE
             )
         """.trimIndent()
@@ -109,6 +110,9 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
         super.onOpen(db)
         try {
             db.execSQL("ALTER TABLE cards ADD COLUMN raw_logs TEXT")
+        } catch (_: Exception) {}
+        try {
+            db.execSQL("ALTER TABLE ticket_history ADD COLUMN is_sorted INTEGER DEFAULT 0")
         } catch (_: Exception) {}
         try {
             db.execSQL(
@@ -162,6 +166,9 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
         val db = writableDatabase
         db.transaction {
             try {
+                // Preserve existing cardTitle (pre-generated on first scan or user-given) for subsequent scans
+                val existingCardTitle = getCardTitle(this, card.pan) ?: card.cardTitle
+
                 // Update or insert card details (updating ATC, balance, and metadata without deleting the card row)
                 val cardValues = ContentValues().apply {
                     put(COLUMN_PAN, card.pan)
@@ -175,7 +182,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
                         COLUMN_LAST_SCANNED_AT,
                         if (card.lastScannedAt > 0) card.lastScannedAt else System.currentTimeMillis()
                     )
-                    put(COLUMN_CARD_TITLE, card.cardTitle)
+                    put(COLUMN_CARD_TITLE, existingCardTitle)
                     put("raw_logs", card.rawScanLogs.joinToString("\n"))
                 }
 
@@ -205,6 +212,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
                             put(COLUMN_HISTORY_ACQUIRER_ID, item.acquirerId)
                             put(COLUMN_HISTORY_OPERATOR_ID, item.operatorId)
                             put(COLUMN_HISTORY_TERMINAL_ID, item.terminalId)
+                            put("is_sorted", if (item.isSorted) 1 else 0)
                         }
                         insert(TABLE_HISTORY, null, historyValues)
                     } else {
@@ -283,6 +291,27 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
         }
         cursor.close()
         return exists
+    }
+
+    private fun getCardTitle(db: SQLiteDatabase, pan: String): String? {
+        val cursor = db.query(
+            TABLE_CARDS,
+            arrayOf(COLUMN_CARD_TITLE),
+            "$COLUMN_PAN = ?",
+            arrayOf(pan),
+            null,
+            null,
+            null
+        )
+        var title: String? = null
+        if (cursor.moveToFirst()) {
+            val idx = cursor.getColumnIndex(COLUMN_CARD_TITLE)
+            if (idx != -1) {
+                title = cursor.getString(idx)
+            }
+        }
+        cursor.close()
+        return title
     }
 
     private fun findMatchingHistoryId(db: SQLiteDatabase, pan: String, item: TicketHistoryItem): Long? {
@@ -491,6 +520,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
         val acqIdIdx = cursor.getColumnIndex(COLUMN_HISTORY_ACQUIRER_ID)
         val opIdIdx = cursor.getColumnIndex(COLUMN_HISTORY_OPERATOR_ID)
         val termIdIdx = cursor.getColumnIndex(COLUMN_HISTORY_TERMINAL_ID)
+        val isSortedIdx = cursor.getColumnIndex("is_sorted")
 
         while (cursor.moveToNext()) {
             val id = cursor.getLong(cursor.getColumnIndexOrThrow(COLUMN_HISTORY_ID))
@@ -504,6 +534,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
             val acqId = if (acqIdIdx != -1) cursor.getInt(acqIdIdx) else 0
             val opId = if (opIdIdx != -1) cursor.getInt(opIdIdx) else 0
             val termId = if (termIdIdx != -1) cursor.getInt(termIdIdx) else 0
+            val isSorted = if (isSortedIdx != -1) cursor.getInt(isSortedIdx) == 1 else false
 
             historyList.add(
                 TicketHistoryItem(
@@ -517,12 +548,39 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
                     rawHex = rawHex,
                     acquirerId = acqId,
                     operatorId = opId,
-                    terminalId = termId
+                    terminalId = termId,
+                    isSorted = isSorted
                 )
             )
         }
         cursor.close()
-        return historyList
+
+        // If there are unsorted items (isSorted == false), check if we have enough unique timestamp anchors (>= 2) to resolve sorting
+        val hasUnsorted = historyList.any { !it.isSorted }
+        if (hasUnsorted) {
+            val uniqueTimestamps = historyList.map { it.timestamp }.distinct()
+            if (uniqueTimestamps.size >= 2) {
+                val sorted = historyList.sortedWith(
+                    compareByDescending<TicketHistoryItem> { it.timestamp }
+                        .thenBy { it.id }
+                ).map { it.copy(isSorted = true) }
+
+                db.transaction {
+                    for (item in sorted) {
+                        if (item.id > 0) {
+                            execSQL("UPDATE $TABLE_HISTORY SET is_sorted = 1 WHERE $COLUMN_HISTORY_ID = ?", arrayOf(item.id.toString()))
+                        }
+                    }
+                }
+                return sorted
+            }
+        }
+        
+        // Return sorted by timestamp descending with stable ID order
+        return historyList.sortedWith(
+            compareByDescending<TicketHistoryItem> { it.timestamp }
+                .thenBy { it.id }
+        )
     }
 
     /**
@@ -531,6 +589,17 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
     fun deleteCard(pan: String) {
         val db = writableDatabase
         db.delete(TABLE_CARDS, "$COLUMN_PAN = ?", arrayOf(pan))
+    }
+
+    /**
+     * Updates the card title for a given card PAN.
+     */
+    fun updateCardTitle(pan: String, newTitle: String) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COLUMN_CARD_TITLE, newTitle)
+        }
+        db.update(TABLE_CARDS, values, "$COLUMN_PAN = ?", arrayOf(pan))
     }
 
     /**

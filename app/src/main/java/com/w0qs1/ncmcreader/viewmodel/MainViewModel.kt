@@ -329,7 +329,7 @@ Disclaimer:
 
     fun advanceTutorialStep() {
         val current = _tutorialStep.value
-        if (current in 2..4) {
+        if (current in 2..6) {
             _tutorialStep.value = current + 1
         }
     }
@@ -724,6 +724,18 @@ Disclaimer:
             _lastScannedCard.value = null
             _selectedCard.value = null
             loadSavedCards()
+        }
+    }
+
+    fun updateCardTitle(pan: String, newTitle: String) {
+        val trimmed = newTitle.take(32)
+        viewModelScope.launch(Dispatchers.IO) {
+            dbHelper.updateCardTitle(pan, trimmed)
+            withContext(Dispatchers.Main) {
+                _selectedCard.value = _selectedCard.value?.copy(cardTitle = trimmed)
+                loadSavedCards()
+                NcmcCardWidgetProvider.updateAllWidgets(getApplication())
+            }
         }
     }
 }
