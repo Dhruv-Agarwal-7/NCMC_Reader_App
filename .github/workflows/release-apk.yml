@@ -17,7 +17,9 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-37
+          packages: platform-tools platforms;android-36
+      - name: Use available compile SDK
+        run: sed -i "s/version = release(37)/version = release(36)/" app/build.gradle.kts
       - name: Build debug APK
         run: |
           chmod +x ./gradlew
@@ -33,5 +35,5 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "NCMC Reader APK (testapp build ${GITHUB_RUN_NUMBER})" \
-            --notes "Automated debug APK built from testapp via GitHub Actions. Source commit: $GITHUB_SHA." \
+            --notes "Automated debug APK built from testapp via GitHub Actions. The runner does not provide Android SDK 37, so the build compiles against API 36 while preserving targetSdk 37. Source commit: $GITHUB_SHA." \
             --prerelease
