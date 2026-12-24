@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - copilot/build-apk-release
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
