@@ -29,7 +29,6 @@ class NcmcCardReader(
         private val PRIMARY_AID = "A0000005241010".hexToByteArray()
 
         private const val CSA_LENGTH = 96
-        private const val HISTORY_ENTRY_LENGTH = 17
 
         private val LANG_MAP = mapOf(
             0 to "English",
@@ -66,19 +65,6 @@ class NcmcCardReader(
         val terminalId: Int,
         val maxFareRs: Double,
         val statusStr: String
-    )
-
-    private data class RawHistEvent(
-        val logRec: Int,
-        val minutes: Int,
-        val acquirerId: Int,
-        val operatorId: Int,
-        val terminalId: Int,
-        val seqNum: Int,
-        val amount: Double,
-        val balBefore: Double,
-        val statusStr: String,
-        val rawHex: String
     )
 
     fun readCard(): NcmcCard {
@@ -429,7 +415,6 @@ class NcmcCardReader(
         val valTerm = readUInt24(csaBytes, 7)
         val valMinutes = readUInt24(csaBytes, 10)
         val maxFareUnits = readUInt16(csaBytes, 13)
-        val maxFareRs = (maxFareUnits / 10.0).roundTo2Decimals()
         val valStatusByte = csaBytes[20].toInt() and 0xFF
         val valTxnStatus = (valStatusByte ushr 4) and 0x0F
 
@@ -443,46 +428,13 @@ class NcmcCardReader(
                 acquirerId = valAcq,
                 operatorId = valOp,
                 terminalId = valTerm,
-                maxFareRs = maxFareRs,
+                maxFareRs = maxFareUnits.toDouble() / unitsPerRupee(valAcq, valOp, valTxnStatus),
                 statusStr = valStatusStr
             )
         }
 
-        val historyRecords = mutableListOf<RawHistEvent>()
-        for (idx in 0 until 4) {
-            val offset = 21 + idx * 17
-            val hAcq = csaBytes[offset].toInt() and 0xFF
-            val hOp = readUInt16(csaBytes, offset + 1)
-            val hTerm = readUInt24(csaBytes, offset + 3)
-            val hMinutes = readUInt24(csaBytes, offset + 6)
-            val hSeq = readUInt16(csaBytes, offset + 9)
-            val hAmtRaw = readUInt16(csaBytes, offset + 11)
-            val hAmt = (hAmtRaw / 10.0).roundTo2Decimals()
-
-            val balStatusBytes = readUInt24(csaBytes, offset + 13)
-            val hBalBeforeRaw = (balStatusBytes ushr 4) and 0xFFFFF
-            val hBalBefore = (hBalBeforeRaw / 10.0).roundTo2Decimals()
-
-            val hStatusCode = balStatusBytes and 0x0F
-            val hStatusStr = mapStatusString(hStatusCode, hAmt)
-
-            if (hMinutes > 0 || hSeq > 0 || hTerm > 0) {
-                val rawHex = csaBytes.copyOfRange(offset, offset + HISTORY_ENTRY_LENGTH).toHexString()
-                historyRecords.add(
-                    RawHistEvent(
-                        logRec = recordNum,
-                        minutes = hMinutes,
-                        acquirerId = hAcq,
-                        operatorId = hOp,
-                        terminalId = hTerm,
-                        seqNum = hSeq,
-                        amount = hAmt,
-                        balBefore = hBalBefore,
-                        statusStr = hStatusStr,
-                        rawHex = rawHex
-                    )
-                )
-            }
+        val historyRecords = (0 until 4).mapNotNull { index ->
+            CsaHistoryEntry.decode(csaBytes, 21 + index * CsaHistoryEntry.SIZE)
         }
 
         return CsaDecodeResult(valEvent, historyRecords, cardLanguage, versionStr)
@@ -490,7 +442,7 @@ class NcmcCardReader(
 
     private data class CsaDecodeResult(
         val valEvent: RawValEvent?,
-        val historyRecords: List<RawHistEvent>,
+        val historyRecords: List<CsaHistoryEntry>,
         val language: String,
         val version: String
     )
@@ -510,7 +462,7 @@ class NcmcCardReader(
     private data class LogRecordDecoded(
         val recordNum: Int,
         val valEvent: RawValEvent?,
-        val historyRecords: List<RawHistEvent>
+        val historyRecords: List<CsaHistoryEntry>
     )
 
     private fun processCleanHistoryNative(
@@ -523,7 +475,7 @@ class NcmcCardReader(
         // ALWAYS follow the card's order of transactions. Do not modify the transaction history order.
         for (rec in logRecordDecodedList) {
             // Auto-detect if historyRecords are stored oldest-first (ascending minutes) or newest-first (descending minutes)
-            val validHist = rec.historyRecords.filter { it.minutes > 0 || it.seqNum > 0 || it.terminalId > 0 }
+            val validHist = rec.historyRecords
             val recordsToProcess = if (validHist.size >= 2) {
                 val firstMin = validHist.first().minutes
                 val lastMin = validHist.last().minutes
@@ -539,19 +491,6 @@ class NcmcCardReader(
 
             // 1. Read history entries first
             for (h in recordsToProcess) {
-                if (h.minutes == 0 && h.seqNum == 0 && h.terminalId == 0) continue
-
-                val amt = h.amount.roundTo2Decimals()
-                val balBefore = h.balBefore.roundTo2Decimals()
-                val balAfter = (balBefore - amt).roundTo2Decimals()
-
-                var status = h.statusStr
-                if (amt > 0.0 && status == "Entry") {
-                    status = "Exit"
-                } else if (amt == 0.0 && status == "Exit") {
-                    status = "Entry"
-                }
-
                 accumulatedItems.add(
                     RawMergedItem(
                         minutes = h.minutes,
@@ -559,10 +498,9 @@ class NcmcCardReader(
                         acquirerId = h.acquirerId,
                         operatorId = h.operatorId,
                         terminalId = h.terminalId,
-                        amount = amt,
-                        balBefore = balBefore,
-                        balAfter = balAfter,
-                        status = status,
+                        amount = h.amount,
+                        balAfter = h.balanceAfter,
+                        status = mapStatusString(h.statusCode, h.amount),
                         rawHex = h.rawHex
                     )
                 )
@@ -589,7 +527,6 @@ class NcmcCardReader(
                             operatorId = v.operatorId,
                             terminalId = v.terminalId,
                             amount = 0.0,
-                            balBefore = 0.0,
                             balAfter = 0.0,
                             status = status,
                             rawHex = ""
@@ -654,7 +591,6 @@ class NcmcCardReader(
         val operatorId: Int,
         val terminalId: Int,
         val amount: Double,
-        val balBefore: Double,
         val balAfter: Double,
         val status: String,
         val rawHex: String

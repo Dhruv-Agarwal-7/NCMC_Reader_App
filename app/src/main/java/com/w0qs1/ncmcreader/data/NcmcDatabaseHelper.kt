@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
+import com.w0qs1.ncmcreader.nfc.CsaHistoryEntry
 
 class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
@@ -144,6 +145,8 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
                 "UPDATE $TABLE_HISTORY SET $COLUMN_HISTORY_TICKET_TYPE = 'Ticket' WHERE $COLUMN_HISTORY_TICKET_TYPE IN ('One Tap / Ticket', 'ONE_TAP', 'ONE TAP')"
             )
 
+            repairLegacyDtcFares(db)
+
             // 2. Remove duplicate history entries caused by status mismatch between old and new scans
             val deduplicateQuery = """
                 DELETE FROM $TABLE_HISTORY 
@@ -156,6 +159,34 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
             """.trimIndent()
             db.execSQL(deduplicateQuery)
         } catch (_: Exception) {}
+    }
+
+    // Correct old prices before duplicate detection (the amount is part of its key).
+    private fun repairLegacyDtcFares(db: SQLiteDatabase) {
+        val query = """
+            SELECT $COLUMN_HISTORY_ID, $COLUMN_HISTORY_RAW_HEX, $COLUMN_HISTORY_TERMINAL_ID, $COLUMN_HISTORY_AMOUNT
+            FROM $TABLE_HISTORY
+            WHERE $COLUMN_HISTORY_ACQUIRER_ID = 0 AND $COLUMN_HISTORY_OPERATOR_ID = 0
+              AND length($COLUMN_HISTORY_RAW_HEX) = ${CsaHistoryEntry.SIZE * 2}
+        """.trimIndent()
+        val repairs = mutableListOf<Pair<Long, CsaHistoryEntry>>()
+        db.rawQuery(query, null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val ticket = CsaHistoryEntry.legacyDtcFare(
+                    cursor.getString(1), cursor.getInt(2), cursor.getDouble(3)
+                ) ?: continue
+                repairs.add(cursor.getLong(0) to ticket)
+            }
+        }
+        if (repairs.isEmpty()) return
+        db.transaction {
+            for ((id, ticket) in repairs) {
+                execSQL(
+                    "UPDATE $TABLE_HISTORY SET $COLUMN_HISTORY_AMOUNT = ?, $COLUMN_HISTORY_BALANCE = ? WHERE $COLUMN_HISTORY_ID = ?",
+                    arrayOf(ticket.amount, ticket.balanceAfter, id)
+                )
+            }
+        }
     }
 
     /**
@@ -198,7 +229,8 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
                 }
 
                 // Save or update ticket history items avoiding redundant duplicates
-                for (item in card.ticketHistory) {
+                for (historyItem in card.ticketHistory) {
+                    val item = historyItem.correctLegacyFare()
                     val existingId = findMatchingHistoryId(this, card.pan, item)
                     if (existingId == null) {
                         val historyValues = ContentValues().apply {

@@ -258,15 +258,7 @@ fun TicketHistoryRow(
 
     // Decode station and operator names only when Card Details page is opened
     val resolved = remember(item, opDbHelper) {
-        val res = if (item.acquirerId > 0 || item.operatorId > 0 || item.terminalId > 0) {
-            opDbHelper?.resolveStation(item.acquirerId, item.operatorId, item.terminalId)
-        } else null
-
-        if (res != null && res.lines.isNotEmpty()) {
-            res
-        } else {
-            opDbHelper?.resolveStationByName(item.stationOrLocation) ?: res
-        }
+        opDbHelper?.resolveTrip(item)
     }
 
     LaunchedEffect(resolved, item) {

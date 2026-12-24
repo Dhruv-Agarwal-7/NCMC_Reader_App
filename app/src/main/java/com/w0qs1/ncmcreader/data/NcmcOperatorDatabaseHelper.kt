@@ -219,6 +219,17 @@ class NcmcOperatorDatabaseHelper(private val context: Context) :
         }.start()
     }
 
+    /** Use the same reader ID and legacy name fallback on every history surface. */
+    fun resolveTrip(item: TicketHistoryItem): ResolvedStation? {
+        val byId = if (item.hasReaderIds()) {
+            resolveStation(item.acquirerId, item.operatorId, item.terminalId)
+        } else null
+        if (byId != null && (byId.lines.isNotEmpty() || !byId.stationName.startsWith("Unknown "))) {
+            return byId
+        }
+        return resolveStationByName(item.stationOrLocation) ?: byId
+    }
+
     /**
      * Resolves operator and station name using exact match or wildcard match (fewest '?' winning).
      */

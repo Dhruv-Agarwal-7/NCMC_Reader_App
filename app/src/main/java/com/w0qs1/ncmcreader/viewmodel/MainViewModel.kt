@@ -494,9 +494,7 @@ Disclaimer:
 
                         val historyArray = JSONArray()
                         for (item in card.ticketHistory) {
-                            val resolved = if ((item.acquirerId > 0) || (item.operatorId > 0) || (item.terminalId > 0)) {
-                                opDbHelper.resolveStation(item.acquirerId, item.operatorId, item.terminalId)
-                            } else null
+                            val resolved = opDbHelper.resolveTrip(item)
 
                             val itemObj = JSONObject().apply {
                                 put("ticketType", item.ticketType)
