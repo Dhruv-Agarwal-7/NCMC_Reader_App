@@ -73,7 +73,7 @@ Key Features:
 Disclaimer:
 • This app is not affiliated to NPCI, RuPay, card issuing banks and transport operators
 • This app does not write any data to the card
-• This app cannot update balance on the card"""
+• The Update balance shortcut opens the Airtel app to complete the update"""
     }
 
     private val dbHelper = NcmcDatabaseHelper(application)

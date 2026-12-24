@@ -149,7 +149,7 @@ class MainActivity : ComponentActivity(), NfcAdapter.ReaderCallback {
 }
 
 private val disclaimerText = """
-    This app can only read balance and transit history. It cannot perform balance update or balance modification.
+    NCMC Reader only reads your card. The Update balance shortcut opens Airtel, where you can complete the update.
 
     The contributors of this app are not responsible for any warranty or damages to cards since this is based on a reverse-engineered specification.
 

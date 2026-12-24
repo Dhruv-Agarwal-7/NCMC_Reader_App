@@ -12,6 +12,7 @@
 ## Features
 
 - **NFC Card Scanning**: Tap any NCMC-compliant transit card on your NFC-enabled Android device to instantly read card details.
+- **Update balance in Airtel** – Tap the ₹ arrow beside the three-dot menu in Card Details. Complete the update in Airtel, then scan the card again in NCMC Reader to see the new balance. The shortcut sends no card data.
 - **Comprehensive Card Details**:
   - Card PAN (Primary Account Number)
   - Expiry Date
