@@ -19,6 +19,7 @@ import com.w0qs1.ncmcreader.data.TicketHistoryItem
 import com.w0qs1.ncmcreader.widget.NcmcCardWidgetProvider
 import com.w0qs1.ncmcreader.nfc.NcmcCardReader
 import com.w0qs1.ncmcreader.nfc.roundTo2Decimals
+import com.w0qs1.ncmcreader.topup.CardTopUps
 import com.w0qs1.ncmcreader.utils.HapticFeedbackUtils
 import java.io.File
 import java.net.HttpURLConnection
@@ -77,6 +78,7 @@ Disclaimer:
     }
 
     private val dbHelper = NcmcDatabaseHelper(application)
+    internal val topUps = CardTopUps(dbHelper)
     private val prefs = application.getSharedPreferences("ncmc_prefs", Context.MODE_PRIVATE)
     private val _isProcessing = MutableStateFlow(false)
     private var statusResetJob: Job? = null

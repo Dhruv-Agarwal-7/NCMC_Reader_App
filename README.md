@@ -12,6 +12,7 @@
 ## Features
 
 - **NFC Card Scanning**: Tap any NCMC-compliant transit card on your NFC-enabled Android device to instantly read card details.
+- **Add money via UPI** – In Card Details, choose **Add money**. Scan the printed top-up QR once or enter the full UPI ID manually. Check the ID before saving it to that card. Choose an amount and confirm the recipient and total in your UPI app. You can change or remove the saved ID under **Add money**. Only QR scanning requests camera access. Saved payment links are excluded from JSON exports.
 - **Update balance in Airtel** – Tap the ₹ arrow beside the three-dot menu in Card Details. Complete the update in Airtel, then scan the card again in NCMC Reader to see the new balance. The shortcut sends no card data.
 - **Comprehensive Card Details**:
   - Card PAN (Primary Account Number)
