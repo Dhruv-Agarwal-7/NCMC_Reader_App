@@ -4,6 +4,7 @@ import android.nfc.tech.IsoDep
 import android.util.Log
 import com.w0qs1.ncmcreader.data.NcmcCard
 import com.w0qs1.ncmcreader.data.NcmcOperatorDatabaseHelper
+import com.w0qs1.ncmcreader.data.OperatorFareUnits
 import com.w0qs1.ncmcreader.data.RawRecordItem
 import com.w0qs1.ncmcreader.data.TicketHistoryItem
 import java.text.SimpleDateFormat
@@ -21,6 +22,8 @@ class NcmcCardReader(
     private val isoDep: IsoDep,
     private val operatorDatabaseHelper: NcmcOperatorDatabaseHelper? = null
 ) {
+
+    private val fareUnits = operatorDatabaseHelper?.readFareUnits() ?: OperatorFareUnits()
 
     companion object {
         private const val TAG = "NCMC_READER"
@@ -428,13 +431,13 @@ class NcmcCardReader(
                 acquirerId = valAcq,
                 operatorId = valOp,
                 terminalId = valTerm,
-                maxFareRs = maxFareUnits.toDouble() / unitsPerRupee(valAcq, valOp, valTxnStatus),
+                maxFareRs = maxFareUnits.toDouble() / fareUnits[valAcq, valOp],
                 statusStr = valStatusStr
             )
         }
 
         val historyRecords = (0 until 4).mapNotNull { index ->
-            CsaHistoryEntry.decode(csaBytes, 21 + index * CsaHistoryEntry.SIZE)
+            CsaHistoryEntry.decode(csaBytes, 21 + index * CsaHistoryEntry.SIZE, fareUnits)
         }
 
         return CsaDecodeResult(valEvent, historyRecords, cardLanguage, versionStr)

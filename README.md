@@ -20,6 +20,7 @@
   - Wallet / Purse Balance
   - Recent Transaction History (Transit logs)
 - **Operator/Line/Station Identification**: Automatically decodes Terminal ID using an embedded/synced SQLite database and database is synced online from [NCMC_IDs](https://github.com/w0qs1/NCMC_IDs).
+- **Operator fares** – Each transit record uses its own operator’s `fare_unit` from [NCMC_IDs](https://github.com/w0qs1/NCMC_IDs). Divide the raw amount by 10 for ten-paise units or 100 for paise. Unknown operators default to 10. The bundled database supports offline scans.
 - **Database Contribution**: Please contribute to [github.com/w0qs1/NCMC_IDs](https://github.com/w0qs1/NCMC_IDs/issues) to add support for more operators, stations.
 - **Card History & Management**: View, and manage previously scanned cards locally.
 - **Backup & Restore**: Export and import card history using JSON files.

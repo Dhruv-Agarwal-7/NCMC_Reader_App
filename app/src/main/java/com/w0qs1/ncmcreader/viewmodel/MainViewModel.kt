@@ -376,7 +376,11 @@ Disclaimer:
     init {
         checkNfcStatus()
         loadSavedCards()
-        NcmcOperatorDatabaseHelper(application).checkForRemoteUpdate()
+        NcmcOperatorDatabaseHelper(application).checkForRemoteUpdate {
+            dbHelper.repairLegacyFares()
+            loadSavedCards()
+            NcmcCardWidgetProvider.updateAllWidgets(application)
+        }
         if (prefs.getBoolean("disclaimer_accepted", false) && !prefs.getBoolean("tutorial_completed", false)) {
             startTutorial()
         }
@@ -434,9 +438,9 @@ Disclaimer:
             _isLoading.value = true
             setStatusMessage("Reading NCMC card...", isError = false)
             try {
-                val opDbHelper = NcmcOperatorDatabaseHelper(getApplication())
-                val reader = NcmcCardReader(isoDep, opDbHelper)
-                val card = reader.readCard()
+                val card = NcmcOperatorDatabaseHelper(getApplication()).use { operators ->
+                    NcmcCardReader(isoDep, operators).readCard()
+                }
 
                 // Success Haptic: Double positive tone for successful NCMC card read
                 HapticFeedbackUtils.performSuccessHaptic(getApplication())

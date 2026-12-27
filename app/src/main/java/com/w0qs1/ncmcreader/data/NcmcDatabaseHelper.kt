@@ -7,7 +7,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import androidx.core.database.sqlite.transaction
 import com.w0qs1.ncmcreader.nfc.CsaHistoryEntry
 
-class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+class NcmcDatabaseHelper(private val context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
 
     companion object {
         private const val DATABASE_NAME = "ncmc_cards.db"
@@ -145,7 +145,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
                 "UPDATE $TABLE_HISTORY SET $COLUMN_HISTORY_TICKET_TYPE = 'Ticket' WHERE $COLUMN_HISTORY_TICKET_TYPE IN ('One Tap / Ticket', 'ONE_TAP', 'ONE TAP')"
             )
 
-            repairLegacyDtcFares(db)
+            repairLegacyFares(db)
 
             // 2. Remove duplicate history entries caused by status mismatch between old and new scans
             val deduplicateQuery = """
@@ -162,18 +162,21 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
     }
 
     // Correct old prices before duplicate detection (the amount is part of its key).
-    private fun repairLegacyDtcFares(db: SQLiteDatabase) {
+    internal fun repairLegacyFares(db: SQLiteDatabase = writableDatabase) {
+        val units = NcmcOperatorDatabaseHelper(context).use { it.readFareUnits() }
         val query = """
-            SELECT $COLUMN_HISTORY_ID, $COLUMN_HISTORY_RAW_HEX, $COLUMN_HISTORY_TERMINAL_ID, $COLUMN_HISTORY_AMOUNT
+            SELECT $COLUMN_HISTORY_ID, $COLUMN_HISTORY_RAW_HEX,
+                   $COLUMN_HISTORY_ACQUIRER_ID, $COLUMN_HISTORY_OPERATOR_ID, $COLUMN_HISTORY_TERMINAL_ID,
+                   $COLUMN_HISTORY_AMOUNT, $COLUMN_HISTORY_BALANCE
             FROM $TABLE_HISTORY
-            WHERE $COLUMN_HISTORY_ACQUIRER_ID = 0 AND $COLUMN_HISTORY_OPERATOR_ID = 0
-              AND length($COLUMN_HISTORY_RAW_HEX) = ${CsaHistoryEntry.SIZE * 2}
+            WHERE length($COLUMN_HISTORY_RAW_HEX) = ${CsaHistoryEntry.SIZE * 2}
         """.trimIndent()
         val repairs = mutableListOf<Pair<Long, CsaHistoryEntry>>()
         db.rawQuery(query, null).use { cursor ->
             while (cursor.moveToNext()) {
-                val ticket = CsaHistoryEntry.legacyDtcFare(
-                    cursor.getString(1), cursor.getInt(2), cursor.getDouble(3)
+                val ticket = CsaHistoryEntry.correctedFare(
+                    cursor.getString(1), cursor.getInt(2), cursor.getInt(3), cursor.getInt(4),
+                    cursor.getDouble(5), cursor.getDouble(6), units
                 ) ?: continue
                 repairs.add(cursor.getLong(0) to ticket)
             }
@@ -195,6 +198,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
      */
     fun saveOrUpdateCard(card: NcmcCard) {
         val db = writableDatabase
+        val units = NcmcOperatorDatabaseHelper(context).use { it.readFareUnits() }
         db.transaction {
             try {
                 // Preserve existing cardTitle (pre-generated on first scan or user-given) for subsequent scans
@@ -230,7 +234,7 @@ class NcmcDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABASE_
 
                 // Save or update ticket history items avoiding redundant duplicates
                 for (historyItem in card.ticketHistory) {
-                    val item = historyItem.correctLegacyFare()
+                    val item = historyItem.correctLegacyFare(units)
                     val existingId = findMatchingHistoryId(this, card.pan, item)
                     if (existingId == null) {
                         val historyValues = ContentValues().apply {
