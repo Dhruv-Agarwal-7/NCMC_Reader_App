@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
 import androidx.core.content.edit
 import java.io.File
-import java.io.FileOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.Locale
@@ -29,15 +29,17 @@ class NcmcOperatorDatabaseHelper(private val context: Context) :
 
     companion object {
         private const val TAG = "NCMC_OP_DB"
+        private val installLock = Any()
         private const val DATABASE_NAME = "ncmc.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
         private const val PREFS_NAME = "ncmc_op_db_prefs"
         private const val KEY_ETAG = "db_etag"
         private const val DB_GITHUB_URL = "https://raw.githubusercontent.com/w0qs1/NCMC_IDs/main/data/ncmc.db"
     }
 
     init {
-        copyDatabaseFromAssetsIfPresent()
+        // Startup, widget and scan helpers may share the same database file.
+        synchronized(installLock) { copyDatabaseFromAssetsIfPresent() }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -46,7 +48,8 @@ class NcmcOperatorDatabaseHelper(private val context: Context) :
                 id TEXT NOT NULL PRIMARY KEY,
                 name TEXT NOT NULL,
                 mode TEXT NOT NULL,
-                timezone TEXT NOT NULL DEFAULT 'IST'
+                timezone TEXT NOT NULL DEFAULT 'IST',
+                fare_unit INTEGER NOT NULL DEFAULT 10 CHECK (fare_unit IN (10, 100))
             )
         """.trimIndent()
 
@@ -96,27 +99,14 @@ class NcmcOperatorDatabaseHelper(private val context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < newVersion) {
-            try {
-                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { clear() }
-                db.close()
-                val dbFile = context.getDatabasePath(DATABASE_NAME)
-                if (dbFile.exists()) {
-                    dbFile.delete()
-                }
-                File(dbFile.path + "-wal").takeIf { it.exists() }?.delete()
-                File(dbFile.path + "-journal").takeIf { it.exists() }?.delete()
-
-                val assetManager = context.assets
-                assetManager.open(DATABASE_NAME).use { inputStream ->
-                    FileOutputStream(dbFile).use { outputStream ->
-                        inputStream.copyTo(outputStream)
-                    }
-                }
-                Log.d(TAG, "Refreshed $DATABASE_NAME from assets during upgrade to version $newVersion.")
-            } catch (_: Exception) {
-                Log.e(TAG, "Error refreshing database on upgrade")
-            }
+        // The bundled DB normally replaces an older copy before opening it.
+        // Without the asset, retain the existing data and treat units as unknown.
+        // Unknown units use the default for scans and never reprice saved history.
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE operators ADD COLUMN timezone TEXT NOT NULL DEFAULT 'IST'")
+        }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE operators ADD COLUMN fare_unit INTEGER CHECK (fare_unit IN (10, 100))")
         }
     }
 
@@ -137,27 +127,55 @@ class NcmcOperatorDatabaseHelper(private val context: Context) :
 
         if (needsCopy) {
             try {
-                if (dbFile.exists()) {
-                    dbFile.delete()
-                }
-                File(dbFile.path + "-wal").takeIf { it.exists() }?.delete()
-                File(dbFile.path + "-journal").takeIf { it.exists() }?.delete()
-
-                val assetManager = context.assets
-                val list = assetManager.list("") ?: emptyArray()
-                if (DATABASE_NAME in list) {
-                    dbFile.parentFile?.mkdirs()
-                    assetManager.open(DATABASE_NAME).use { inputStream ->
-                        FileOutputStream(dbFile).use { outputStream ->
-                            inputStream.copyTo(outputStream)
-                        }
-                    }
-                    Log.d(TAG, "Copied/Refreshed $DATABASE_NAME from assets successfully (version $DATABASE_VERSION).")
+                if (context.assets.open(DATABASE_NAME).use(::installDatabase)) {
+                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit { clear() }
                 }
             } catch (e: Exception) {
                 Log.d(TAG, "Asset $DATABASE_NAME copy failed: ${e.message}")
             }
         }
+    }
+
+    // Check a candidate before replacing the working copy. Older downloads
+    // must not silently remove fare units during a staggered rollout.
+    internal fun installDatabase(source: InputStream): Boolean {
+        val dbFile = context.getDatabasePath(DATABASE_NAME)
+        dbFile.parentFile?.mkdirs()
+        val candidate = File.createTempFile(DATABASE_NAME, ".tmp", dbFile.parentFile)
+        try {
+            candidate.outputStream().use { source.copyTo(it) }
+            SQLiteDatabase.openDatabase(candidate.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                if (db.version != DATABASE_VERSION) return false
+                db.rawQuery("SELECT id, timezone, fare_unit FROM operators LIMIT 1", null).use {
+                    if (!it.moveToFirst()) return false
+                }
+            }
+            synchronized(installLock) {
+                close()
+                if (!candidate.renameTo(dbFile)) return false
+                File(dbFile.path + "-wal").delete()
+                File(dbFile.path + "-journal").delete()
+                return true
+            }
+        } finally {
+            candidate.delete()
+        }
+    }
+
+    /** Read once per scan or history update, including operators without a station match. */
+    internal fun readFareUnits(): OperatorFareUnits {
+        val units = mutableMapOf<Int, Int>()
+        try {
+            readableDatabase.rawQuery("SELECT id, fare_unit FROM operators", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0).toIntOrNull(16) ?: continue
+                    units[id] = cursor.getInt(1)
+                }
+            }
+        } catch (_: Exception) {
+            Log.d(TAG, "Operator fare data unavailable. Using the default unit.")
+        }
+        return OperatorFareUnits(units)
     }
 
     /**
@@ -184,28 +202,9 @@ class NcmcOperatorDatabaseHelper(private val context: Context) :
                 val responseCode = connection.responseCode
                 if (responseCode == HttpURLConnection.HTTP_OK) {
                     val newEtag = connection.getHeaderField("ETag") ?: ""
-                    val dbFile = context.getDatabasePath(DATABASE_NAME)
-                    val tmpFile = File(dbFile.parentFile, "$DATABASE_NAME.tmp")
-
-                    dbFile.parentFile?.mkdirs()
-                    connection.inputStream.use { input ->
-                        FileOutputStream(tmpFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-
-                    if (tmpFile.exists() && tmpFile.length() > 0) {
-                        synchronized(this) {
-                            close()
-                            if (dbFile.exists()) {
-                                dbFile.delete()
-                            }
-                            tmpFile.renameTo(dbFile)
-                        }
-                        if (newEtag.isNotEmpty()) {
-                            prefs.edit { putString(KEY_ETAG, newEtag) }
-                        }
-                        Log.d(TAG, "Successfully updated $DATABASE_NAME from GitHub (${dbFile.length()} bytes)")
+                    if (connection.inputStream.use(::installDatabase)) {
+                        prefs.edit { putString(KEY_ETAG, newEtag) }
+                        Log.d(TAG, "Successfully updated $DATABASE_NAME from GitHub")
                         onUpdated?.invoke()
                     }
                 } else if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
@@ -217,6 +216,17 @@ class NcmcOperatorDatabaseHelper(private val context: Context) :
                 Log.d(TAG, "Runtime update check for $DATABASE_NAME skipped/failed: ${e.message}")
             }
         }.start()
+    }
+
+    /** Use the same reader ID and legacy name fallback on every history surface. */
+    fun resolveTrip(item: TicketHistoryItem): ResolvedStation? {
+        val byId = if (item.hasReaderIds()) {
+            resolveStation(item.acquirerId, item.operatorId, item.terminalId)
+        } else null
+        if (byId != null && (byId.lines.isNotEmpty() || !byId.stationName.startsWith("Unknown "))) {
+            return byId
+        }
+        return resolveStationByName(item.stationOrLocation) ?: byId
     }
 
     /**

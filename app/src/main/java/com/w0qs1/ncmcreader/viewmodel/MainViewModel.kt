@@ -19,6 +19,7 @@ import com.w0qs1.ncmcreader.data.TicketHistoryItem
 import com.w0qs1.ncmcreader.widget.NcmcCardWidgetProvider
 import com.w0qs1.ncmcreader.nfc.NcmcCardReader
 import com.w0qs1.ncmcreader.nfc.roundTo2Decimals
+import com.w0qs1.ncmcreader.topup.CardTopUps
 import com.w0qs1.ncmcreader.utils.HapticFeedbackUtils
 import java.io.File
 import java.net.HttpURLConnection
@@ -73,10 +74,11 @@ Key Features:
 Disclaimer:
 • This app is not affiliated to NPCI, RuPay, card issuing banks and transport operators
 • This app does not write any data to the card
-• This app cannot update balance on the card"""
+• The Update balance shortcut opens the Airtel app to complete the update"""
     }
 
     private val dbHelper = NcmcDatabaseHelper(application)
+    internal val topUps = CardTopUps(dbHelper)
     private val prefs = application.getSharedPreferences("ncmc_prefs", Context.MODE_PRIVATE)
     private val _isProcessing = MutableStateFlow(false)
     private var statusResetJob: Job? = null
@@ -374,7 +376,11 @@ Disclaimer:
     init {
         checkNfcStatus()
         loadSavedCards()
-        NcmcOperatorDatabaseHelper(application).checkForRemoteUpdate()
+        NcmcOperatorDatabaseHelper(application).checkForRemoteUpdate {
+            dbHelper.repairLegacyFares()
+            loadSavedCards()
+            NcmcCardWidgetProvider.updateAllWidgets(application)
+        }
         if (prefs.getBoolean("disclaimer_accepted", false) && !prefs.getBoolean("tutorial_completed", false)) {
             startTutorial()
         }
@@ -432,9 +438,9 @@ Disclaimer:
             _isLoading.value = true
             setStatusMessage("Reading NCMC card...", isError = false)
             try {
-                val opDbHelper = NcmcOperatorDatabaseHelper(getApplication())
-                val reader = NcmcCardReader(isoDep, opDbHelper)
-                val card = reader.readCard()
+                val card = NcmcOperatorDatabaseHelper(getApplication()).use { operators ->
+                    NcmcCardReader(isoDep, operators).readCard()
+                }
 
                 // Success Haptic: Double positive tone for successful NCMC card read
                 HapticFeedbackUtils.performSuccessHaptic(getApplication())
@@ -494,9 +500,7 @@ Disclaimer:
 
                         val historyArray = JSONArray()
                         for (item in card.ticketHistory) {
-                            val resolved = if ((item.acquirerId > 0) || (item.operatorId > 0) || (item.terminalId > 0)) {
-                                opDbHelper.resolveStation(item.acquirerId, item.operatorId, item.terminalId)
-                            } else null
+                            val resolved = opDbHelper.resolveTrip(item)
 
                             val itemObj = JSONObject().apply {
                                 put("ticketType", item.ticketType)

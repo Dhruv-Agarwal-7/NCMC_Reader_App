@@ -1,5 +1,7 @@
 package com.w0qs1.ncmcreader.data
 
+import com.w0qs1.ncmcreader.nfc.CsaHistoryEntry
+
 /**
  * Represents ticket or transaction history extracted from NCMC card logs.
  */
@@ -17,6 +19,19 @@ data class TicketHistoryItem(
     val terminalId: Int = 0,
     val isSorted: Boolean = false,
 )
+
+// A scanned record can have three valid zero IDs. Older name-only imports
+// also default to zero, so require a matching history entry for that case.
+internal fun TicketHistoryItem.hasReaderIds(): Boolean =
+    acquirerId != 0 || operatorId != 0 || terminalId != 0 ||
+        CsaHistoryEntry.fromSaved(rawHex, acquirerId, operatorId, terminalId) != null
+
+internal fun TicketHistoryItem.correctLegacyFare(units: OperatorFareUnits): TicketHistoryItem {
+    val ticket = CsaHistoryEntry.correctedFare(
+        rawHex, acquirerId, operatorId, terminalId, amount, balance, units
+    ) ?: return this
+    return copy(amount = ticket.amount, balance = ticket.balanceAfter)
+}
 
 /**
  * Represents a raw SFI record read from the card file system.

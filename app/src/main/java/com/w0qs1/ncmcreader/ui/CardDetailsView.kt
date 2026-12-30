@@ -31,6 +31,7 @@ import com.w0qs1.ncmcreader.data.TicketHistoryItem
 import com.w0qs1.ncmcreader.data.TransitLine
 import com.w0qs1.ncmcreader.nfc.maskPan
 import com.w0qs1.ncmcreader.nfc.maskTimestamp
+import com.w0qs1.ncmcreader.topup.AddMoneyButton
 import com.w0qs1.ncmcreader.utils.HapticFeedbackUtils
 import com.w0qs1.ncmcreader.viewmodel.MainViewModel
 import java.net.URLEncoder
@@ -142,6 +143,11 @@ fun CardDetailsView(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
+                    }
+
+                    if (viewModel != null && tutorialStep == 0 && card.ncmcVersion !in listOf("-", "NCMC Not Enabled")) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        key(card.pan) { AddMoneyButton(card, viewModel.topUps) }
                     }
                 }
             }
@@ -258,15 +264,7 @@ fun TicketHistoryRow(
 
     // Decode station and operator names only when Card Details page is opened
     val resolved = remember(item, opDbHelper) {
-        val res = if (item.acquirerId > 0 || item.operatorId > 0 || item.terminalId > 0) {
-            opDbHelper?.resolveStation(item.acquirerId, item.operatorId, item.terminalId)
-        } else null
-
-        if (res != null && res.lines.isNotEmpty()) {
-            res
-        } else {
-            opDbHelper?.resolveStationByName(item.stationOrLocation) ?: res
-        }
+        opDbHelper?.resolveTrip(item)
     }
 
     LaunchedEffect(resolved, item) {

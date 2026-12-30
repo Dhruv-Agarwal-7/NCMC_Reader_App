@@ -1,6 +1,10 @@
 package com.w0qs1.ncmcreader.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,9 +16,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import com.w0qs1.ncmcreader.R
 import com.w0qs1.ncmcreader.viewmodel.MainViewModel
 import com.w0qs1.ncmcreader.viewmodel.Screen
 import kotlinx.coroutines.launch
@@ -52,6 +61,9 @@ fun CardDetailsScreen(
                     }
                 },
                 actions = {
+                    if (selectedCard != null) {
+                        UpdateBalanceButton()
+                    }
                     Box(
                         modifier = if (tutorialStep == 6) {
                             Modifier.border(2.dp, MaterialTheme.colorScheme.error, RoundedCornerShape(8.dp))
@@ -211,5 +223,33 @@ fun CardDetailsScreen(
                 }
             }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UpdateBalanceButton() {
+    val context = LocalContext.current
+    val label = stringResource(R.string.update_balance)
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState()
+    ) {
+        IconButton(onClick = { openAirtelBalanceUpdate(context) }) {
+            Icon(painterResource(R.drawable.ic_update_balance), contentDescription = label)
+        }
+    }
+}
+
+private fun openAirtelBalanceUpdate(context: Context) {
+    val intent = Intent(Intent.ACTION_VIEW, "myairtel://app/ncmc_nfc?type=balance_update".toUri())
+        .setPackage("com.myairtelapp")
+    try {
+        context.startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.airtel_unavailable, Toast.LENGTH_LONG).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(context, R.string.airtel_blocked, Toast.LENGTH_LONG).show()
     }
 }

@@ -12,12 +12,15 @@
 ## Features
 
 - **NFC Card Scanning**: Tap any NCMC-compliant transit card on your NFC-enabled Android device to instantly read card details.
+- **Add money via UPI** – In Card Details, choose **Add money**. Scan the printed top-up QR once or enter the full UPI ID manually. Check the ID before saving it to that card. Choose an amount and confirm the recipient and total in your UPI app. You can change or remove the saved ID under **Add money**. Only QR scanning requests camera access. Saved payment links are excluded from JSON exports.
+- **Update balance in Airtel** – Tap the ₹ arrow beside the three-dot menu in Card Details. Complete the update in Airtel, then scan the card again in NCMC Reader to see the new balance. The shortcut sends no card data.
 - **Comprehensive Card Details**:
   - Card PAN (Primary Account Number)
   - Expiry Date
   - Wallet / Purse Balance
   - Recent Transaction History (Transit logs)
 - **Operator/Line/Station Identification**: Automatically decodes Terminal ID using an embedded/synced SQLite database and database is synced online from [NCMC_IDs](https://github.com/w0qs1/NCMC_IDs).
+- **Operator fares** – Each transit record uses its own operator’s `fare_unit` from [NCMC_IDs](https://github.com/w0qs1/NCMC_IDs). Divide the raw amount by 10 for ten-paise units or 100 for paise. Unknown operators default to 10. The bundled database supports offline scans.
 - **Database Contribution**: Please contribute to [github.com/w0qs1/NCMC_IDs](https://github.com/w0qs1/NCMC_IDs/issues) to add support for more operators, stations.
 - **Card History & Management**: View, and manage previously scanned cards locally.
 - **Backup & Restore**: Export and import card history using JSON files.

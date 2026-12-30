@@ -118,8 +118,7 @@ class NcmcCardWidgetProvider : AppWidgetProvider() {
                         for (i in tripViewIds.indices) {
                             if (i < recentTrips.size) {
                                 val trip = recentTrips[i]
-                                val resolved = opDbHelper.resolveStation(trip.acquirerId, trip.operatorId, trip.terminalId)
-                                    ?: opDbHelper.resolveStationByName(trip.stationOrLocation)
+                                val resolved = opDbHelper.resolveTrip(trip)
 
                                 val stationName = resolved?.stationName?.takeIf { it.isNotBlank() }
                                     ?: trip.stationOrLocation.takeIf { it.isNotBlank() }

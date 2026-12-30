@@ -1,5 +1,6 @@
 import java.net.HttpURLConnection
 import java.net.URI
+import java.nio.ByteBuffer
 
 plugins {
     alias(libs.plugins.android.application)
@@ -49,6 +50,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.zxing.embedded)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
@@ -79,12 +81,17 @@ val downloadNcmcDbTask = tasks.register("downloadNcmcDb") {
             connection.requestMethod = "GET"
 
             if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                connection.inputStream.use { input ->
-                    targetFile.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
+                // SQLite stores PRAGMA user_version at byte 60, big-endian.
+                // Keep the bundled fare table while the upstream DB is still on v4.
+                val bytes = connection.inputStream.use { it.readBytes() }
+                if (bytes.size >= 100 && bytes.copyOfRange(0, 16).decodeToString() == "SQLite format 3\u0000" &&
+                    ByteBuffer.wrap(bytes).getInt(60) == 5
+                ) {
+                    targetFile.writeBytes(bytes)
+                    logger.lifecycle("Successfully updated ncmc.db (${targetFile.length()} bytes)")
+                } else {
+                    logger.warn("Incompatible operator database. Keeping bundled ncmc.db.")
                 }
-                logger.lifecycle("Successfully updated ncmc.db (${targetFile.length()} bytes)")
             } else {
                 logger.warn("Failed to download ncmc.db from GitHub: HTTP ${connection.responseCode}. Keeping local copy.")
             }
