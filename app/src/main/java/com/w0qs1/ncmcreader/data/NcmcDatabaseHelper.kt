@@ -186,7 +186,7 @@ class NcmcDatabaseHelper(private val context: Context) : SQLiteOpenHelper(contex
             for ((id, ticket) in repairs) {
                 execSQL(
                     "UPDATE $TABLE_HISTORY SET $COLUMN_HISTORY_AMOUNT = ?, $COLUMN_HISTORY_BALANCE = ? WHERE $COLUMN_HISTORY_ID = ?",
-                    arrayOf(ticket.amount, ticket.balanceAfter, id)
+                    arrayOf<Any>(ticket.amount, ticket.balanceAfter, id)
                 )
             }
         }
@@ -200,115 +200,111 @@ class NcmcDatabaseHelper(private val context: Context) : SQLiteOpenHelper(contex
         val db = writableDatabase
         val units = NcmcOperatorDatabaseHelper(context).use { it.readFareUnits() }
         db.transaction {
-            try {
-                // Preserve existing cardTitle (pre-generated on first scan or user-given) for subsequent scans
-                val existingCardTitle = getCardTitle(this, card.pan) ?: card.cardTitle
+            // Preserve existing cardTitle (pre-generated on first scan or user-given) for subsequent scans
+            val existingCardTitle = getCardTitle(this, card.pan) ?: card.cardTitle
 
-                // Update or insert card details (updating ATC, balance, and metadata without deleting the card row)
-                val cardValues = ContentValues().apply {
-                    put(COLUMN_PAN, card.pan)
-                    put(COLUMN_EXPIRY_DATE, card.expiryDate)
-                    put(COLUMN_EFFECTIVE_DATE, card.effectiveDate)
-                    put(COLUMN_NCMC_VERSION, card.ncmcVersion)
-                    put(COLUMN_CARD_LANGUAGE, card.cardLanguage)
-                    put(COLUMN_ATC, card.atc)
-                    put(COLUMN_CURRENT_BALANCE, card.currentBalance)
-                    put(
-                        COLUMN_LAST_SCANNED_AT,
-                        if (card.lastScannedAt > 0) card.lastScannedAt else System.currentTimeMillis()
-                    )
-                    put(COLUMN_CARD_TITLE, existingCardTitle)
-                    put("raw_logs", card.rawScanLogs.joinToString("\n"))
-                }
-
-                val rowsUpdated = update(
-                    TABLE_CARDS,
-                    cardValues,
-                    "$COLUMN_PAN = ?",
-                    arrayOf(card.pan)
+            // Update or insert card details (updating ATC, balance, and metadata without deleting the card row)
+            val cardValues = ContentValues().apply {
+                put(COLUMN_PAN, card.pan)
+                put(COLUMN_EXPIRY_DATE, card.expiryDate)
+                put(COLUMN_EFFECTIVE_DATE, card.effectiveDate)
+                put(COLUMN_NCMC_VERSION, card.ncmcVersion)
+                put(COLUMN_CARD_LANGUAGE, card.cardLanguage)
+                put(COLUMN_ATC, card.atc)
+                put(COLUMN_CURRENT_BALANCE, card.currentBalance)
+                put(
+                    COLUMN_LAST_SCANNED_AT,
+                    if (card.lastScannedAt > 0) card.lastScannedAt else System.currentTimeMillis()
                 )
+                put(COLUMN_CARD_TITLE, existingCardTitle)
+                put("raw_logs", card.rawScanLogs.joinToString("\n"))
+            }
 
-                if (rowsUpdated == 0) {
-                    insert(TABLE_CARDS, null, cardValues)
+            val rowsUpdated = update(
+                TABLE_CARDS,
+                cardValues,
+                "$COLUMN_PAN = ?",
+                arrayOf(card.pan)
+            )
+
+            if (rowsUpdated == 0) {
+                insert(TABLE_CARDS, null, cardValues)
+            }
+
+            // Save or update ticket history items avoiding redundant duplicates
+            for (historyItem in card.ticketHistory) {
+                val item = historyItem.correctLegacyFare(units)
+                val existingId = findMatchingHistoryId(this, card.pan, item)
+                if (existingId == null) {
+                    val historyValues = ContentValues().apply {
+                        put(COLUMN_HISTORY_CARD_PAN, card.pan)
+                        put(COLUMN_HISTORY_TICKET_TYPE, item.ticketType)
+                        put(COLUMN_HISTORY_STATION, item.stationOrLocation)
+                        put(COLUMN_HISTORY_TIMESTAMP, item.timestamp)
+                        put(COLUMN_HISTORY_AMOUNT, item.amount)
+                        put(COLUMN_HISTORY_BALANCE, item.balance)
+                        put(COLUMN_HISTORY_RAW_HEX, item.rawHex)
+                        put(COLUMN_HISTORY_ACQUIRER_ID, item.acquirerId)
+                        put(COLUMN_HISTORY_OPERATOR_ID, item.operatorId)
+                        put(COLUMN_HISTORY_TERMINAL_ID, item.terminalId)
+                        put("is_sorted", if (item.isSorted) 1 else 0)
+                    }
+                    insert(TABLE_HISTORY, null, historyValues)
+                } else {
+                    // Update existing history entry with corrected ticketType and rawHex/station details
+                    val updateValues = ContentValues().apply {
+                        put(COLUMN_HISTORY_TICKET_TYPE, item.ticketType)
+                        if (item.rawHex.isNotEmpty()) put(COLUMN_HISTORY_RAW_HEX, item.rawHex)
+                        if (item.acquirerId > 0) put(
+                            COLUMN_HISTORY_ACQUIRER_ID,
+                            item.acquirerId
+                        )
+                        if (item.operatorId > 0) put(
+                            COLUMN_HISTORY_OPERATOR_ID,
+                            item.operatorId
+                        )
+                        if (item.terminalId > 0) put(
+                            COLUMN_HISTORY_TERMINAL_ID,
+                            item.terminalId
+                        )
+                    }
+                    update(
+                        TABLE_HISTORY,
+                        updateValues,
+                        "$COLUMN_HISTORY_ID = ?",
+                        arrayOf(existingId.toString())
+                    )
                 }
+            }
 
-                // Save or update ticket history items avoiding redundant duplicates
-                for (historyItem in card.ticketHistory) {
-                    val item = historyItem.correctLegacyFare(units)
-                    val existingId = findMatchingHistoryId(this, card.pan, item)
-                    if (existingId == null) {
-                        val historyValues = ContentValues().apply {
-                            put(COLUMN_HISTORY_CARD_PAN, card.pan)
-                            put(COLUMN_HISTORY_TICKET_TYPE, item.ticketType)
-                            put(COLUMN_HISTORY_STATION, item.stationOrLocation)
-                            put(COLUMN_HISTORY_TIMESTAMP, item.timestamp)
-                            put(COLUMN_HISTORY_AMOUNT, item.amount)
-                            put(COLUMN_HISTORY_BALANCE, item.balance)
-                            put(COLUMN_HISTORY_RAW_HEX, item.rawHex)
-                            put(COLUMN_HISTORY_ACQUIRER_ID, item.acquirerId)
-                            put(COLUMN_HISTORY_OPERATOR_ID, item.operatorId)
-                            put(COLUMN_HISTORY_TERMINAL_ID, item.terminalId)
-                            put("is_sorted", if (item.isSorted) 1 else 0)
+            // Save or update raw SFI records read during scan
+            for (record in card.rawRecords) {
+                if (record.rawHex.isNotBlank()) {
+                    val exists = isRawRecordExists(this, card.pan, record.sfi, record.recordNum)
+                    if (!exists) {
+                        val recValues = ContentValues().apply {
+                            put(COLUMN_RAW_RECORD_CARD_PAN, card.pan)
+                            put(COLUMN_RAW_RECORD_SFI, record.sfi)
+                            put(COLUMN_RAW_RECORD_NUM, record.recordNum)
+                            put(COLUMN_RAW_RECORD_HEX, record.rawHex)
                         }
-                        insert(TABLE_HISTORY, null, historyValues)
+                        insert(TABLE_RAW_RECORDS, null, recValues)
                     } else {
-                        // Update existing history entry with corrected ticketType and rawHex/station details
                         val updateValues = ContentValues().apply {
-                            put(COLUMN_HISTORY_TICKET_TYPE, item.ticketType)
-                            if (item.rawHex.isNotEmpty()) put(COLUMN_HISTORY_RAW_HEX, item.rawHex)
-                            if (item.acquirerId > 0) put(
-                                COLUMN_HISTORY_ACQUIRER_ID,
-                                item.acquirerId
-                            )
-                            if (item.operatorId > 0) put(
-                                COLUMN_HISTORY_OPERATOR_ID,
-                                item.operatorId
-                            )
-                            if (item.terminalId > 0) put(
-                                COLUMN_HISTORY_TERMINAL_ID,
-                                item.terminalId
-                            )
+                            put(COLUMN_RAW_RECORD_HEX, record.rawHex)
                         }
                         update(
-                            TABLE_HISTORY,
+                            TABLE_RAW_RECORDS,
                             updateValues,
-                            "$COLUMN_HISTORY_ID = ?",
-                            arrayOf(existingId.toString())
+                            "$COLUMN_RAW_RECORD_CARD_PAN = ? AND $COLUMN_RAW_RECORD_SFI = ? AND $COLUMN_RAW_RECORD_NUM = ?",
+                            arrayOf(
+                                card.pan,
+                                record.sfi.toString(),
+                                record.recordNum.toString()
+                            )
                         )
                     }
                 }
-
-                // Save or update raw SFI records read during scan
-                for (record in card.rawRecords) {
-                    if (record.rawHex.isNotBlank()) {
-                        val exists = isRawRecordExists(this, card.pan, record.sfi, record.recordNum)
-                        if (!exists) {
-                            val recValues = ContentValues().apply {
-                                put(COLUMN_RAW_RECORD_CARD_PAN, card.pan)
-                                put(COLUMN_RAW_RECORD_SFI, record.sfi)
-                                put(COLUMN_RAW_RECORD_NUM, record.recordNum)
-                                put(COLUMN_RAW_RECORD_HEX, record.rawHex)
-                            }
-                            insert(TABLE_RAW_RECORDS, null, recValues)
-                        } else {
-                            val updateValues = ContentValues().apply {
-                                put(COLUMN_RAW_RECORD_HEX, record.rawHex)
-                            }
-                            update(
-                                TABLE_RAW_RECORDS,
-                                updateValues,
-                                "$COLUMN_RAW_RECORD_CARD_PAN = ? AND $COLUMN_RAW_RECORD_SFI = ? AND $COLUMN_RAW_RECORD_NUM = ?",
-                                arrayOf(
-                                    card.pan,
-                                    record.sfi.toString(),
-                                    record.recordNum.toString()
-                                )
-                            )
-                        }
-                    }
-                }
-
-            } finally {
             }
         }
     }
@@ -634,6 +630,28 @@ class NcmcDatabaseHelper(private val context: Context) : SQLiteOpenHelper(contex
         val db = writableDatabase
         val values = ContentValues().apply {
             put(COLUMN_CARD_TITLE, newTitle)
+        }
+        db.update(TABLE_CARDS, values, "$COLUMN_PAN = ?", arrayOf(pan))
+    }
+
+    fun isDisclaimerAccepted(pan: String): Boolean {
+        val db = readableDatabase
+        runCatching {
+            writableDatabase.execSQL("ALTER TABLE $TABLE_CARDS ADD COLUMN disclaimer_accepted INTEGER DEFAULT 0")
+        }
+        db.rawQuery("SELECT disclaimer_accepted FROM $TABLE_CARDS WHERE $COLUMN_PAN = ?", arrayOf(pan)).use {
+            if (it.moveToFirst()) return it.getInt(0) == 1
+        }
+        return false
+    }
+
+    fun setDisclaimerAccepted(pan: String, accepted: Boolean) {
+        val db = writableDatabase
+        runCatching {
+            db.execSQL("ALTER TABLE $TABLE_CARDS ADD COLUMN disclaimer_accepted INTEGER DEFAULT 0")
+        }
+        val values = ContentValues().apply {
+            put("disclaimer_accepted", if (accepted) 1 else 0)
         }
         db.update(TABLE_CARDS, values, "$COLUMN_PAN = ?", arrayOf(pan))
     }

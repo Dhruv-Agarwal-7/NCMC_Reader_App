@@ -3,6 +3,8 @@ package com.w0qs1.ncmcreader.topup
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.database.SQLException
+import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,9 +25,27 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun AddMoneyButton(card: NcmcCard, store: CardTopUps) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var open by rememberSaveable { mutableStateOf(false) }
-    Button(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
-        Text("Add money")
+    Button(
+        onClick = {
+            scope.launch {
+                try {
+                    val savedUri = store.load(card.pan)
+                    if (savedUri != null) {
+                        val payee = runCatching { UpiTopUp.fromQr(savedUri, card) }.getOrNull()
+                        if (payee?.hasPanMismatch(card) == true) {
+                            Toast.makeText(context, "Warning: Card number doesn't match", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } catch (_: Exception) {}
+                open = true
+            }
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Add money (UPI)")
     }
     if (open) TopUpDialog(card, store, onClose = { open = false })
 }
@@ -177,12 +197,26 @@ private fun LinkFields(
     onInput: (String, String?) -> Unit,
     onError: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val text = result.contents ?: return@rememberLauncherForActivityResult
+        val text = result.contents
+        Log.d("AddMoneyButton", "Scan result contents: '$text'")
+        if (text == null) {
+            Log.w("AddMoneyButton", "Scan result contents is null")
+            return@rememberLauncherForActivityResult
+        }
+        if (!UpiTopUp.isUpiCode(text)) {
+            Toast.makeText(context, "Not a valid QR code", Toast.LENGTH_LONG).show()
+            onInput("", null)
+            onError("Not a valid QR code.")
+            return@rememberLauncherForActivityResult
+        }
         try {
             val payee = UpiTopUp.fromQr(text, card)
+            Log.d("AddMoneyButton", "Successfully parsed QR/VPA: vpa=${payee.vpa}, baseUri=${payee.baseUri}")
             onInput(payee.vpa, payee.baseUri)
         } catch (e: IllegalArgumentException) {
+            Log.e("AddMoneyButton", "Failed to parse QR/VPA: ${e.message}", e)
             onInput("", null)
             onError(e.message ?: "Invalid top-up QR.")
         }

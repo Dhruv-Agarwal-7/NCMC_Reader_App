@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.w0qs1.ncmcreader.R
+import com.w0qs1.ncmcreader.data.NcmcCard
 import com.w0qs1.ncmcreader.viewmodel.MainViewModel
 import com.w0qs1.ncmcreader.viewmodel.Screen
 import kotlinx.coroutines.launch
@@ -62,7 +63,7 @@ fun CardDetailsScreen(
                 },
                 actions = {
                     if (selectedCard != null) {
-                        UpdateBalanceButton()
+                        UpdateBalanceButton(selectedCard!!, viewModel)
                     }
                     Box(
                         modifier = if (tutorialStep == 6) {
@@ -228,15 +229,66 @@ fun CardDetailsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun UpdateBalanceButton() {
+private fun UpdateBalanceButton(card: NcmcCard, viewModel: MainViewModel) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var showDisclaimer by remember { mutableStateOf(false) }
     val label = stringResource(R.string.update_balance)
+
+    if (showDisclaimer) {
+        AlertDialog(
+            onDismissRequest = { showDisclaimer = false },
+            title = { Text("Disclaimer & Third-Party Notice") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "This action opens the Airtel app (a third-party application). No personal details are shared when opening the Airtel app.\n\n" +
+                        "Recharge is performed by the Airtel app and all disputes/issues with recharge are the responsibility of the Airtel app and the user. This app is not responsible when recharge fails or the card is unable to recharge through the Airtel app.\n\n" +
+                        "This app is not affiliated with Airtel or other apps for recharging NCMC cards."
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDisclaimer = false
+                        coroutineScope.launch {
+                            viewModel.topUps.setDisclaimerAccepted(card.pan, true)
+                            openAirtelBalanceUpdate(context)
+                        }
+                    }
+                ) {
+                    Text("Accept & Continue")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDisclaimer = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     TooltipBox(
-        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState()
     ) {
-        IconButton(onClick = { openAirtelBalanceUpdate(context) }) {
+        IconButton(
+            onClick = {
+                coroutineScope.launch {
+                    val accepted = viewModel.topUps.isDisclaimerAccepted(card.pan)
+                    if (accepted) {
+                        openAirtelBalanceUpdate(context)
+                    } else {
+                        showDisclaimer = true
+                    }
+                }
+            }
+        ) {
             Icon(painterResource(R.drawable.ic_update_balance), contentDescription = label)
         }
     }

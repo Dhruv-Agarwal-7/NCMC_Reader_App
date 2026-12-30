@@ -32,4 +32,12 @@ internal class CardTopUps(private val cards: NcmcDatabaseHelper) {
         }
         Unit
     }
+
+    suspend fun isDisclaimerAccepted(pan: String): Boolean = withContext(Dispatchers.IO) {
+        cards.isDisclaimerAccepted(pan)
+    }
+
+    suspend fun setDisclaimerAccepted(pan: String, accepted: Boolean) = withContext(Dispatchers.IO) {
+        cards.setDisclaimerAccepted(pan, accepted)
+    }
 }
